@@ -1,9 +1,6 @@
 package com.projeto.rotas.service;
 
-import com.projeto.rotas.service.graph.Aresta;
-import com.projeto.rotas.service.graph.EstadoNo;
-import com.projeto.rotas.service.graph.Grafo;
-import com.projeto.rotas.service.graph.NoGrafoRepresentacao;
+import com.projeto.rotas.service.GrafoService.Aresta;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -11,77 +8,98 @@ import java.util.*;
 @Service
 public class DijkstraService {
 
-    //aqui o chat fez tudo n faço ideia de como funciona tmj
     /**
-     * Calcula o caminho mais curto de um nó de origem para todos os outros nós no grafo
-     * usando o algoritmo de Dijkstra.
+     * Calcula o menor caminho entre dois pontos usando Dijkstra.
      *
-     * @param grafo O grafo a ser percorrido.
-     * @param origem O nó de origem.
-     * @return Um mapa de distâncias (nó -> distância) e um mapa de predecessores (nó -> nó anterior no caminho mais curto).
-     *         Retorna um Map.Entry onde a chave é o mapa de distâncias e o valor é o mapa de predecessores.
+     * @param grafo    representação como lista de adjacência
+     * @param origemId id do ponto de partida
+     * @param destinoId id do ponto de chegada
+     * @return caminho ordenado + distância + tempo; vazio se não houver caminho
      */
-    public Map.Entry<Map<NoGrafoRepresentacao, Double>, Map<NoGrafoRepresentacao, NoGrafoRepresentacao>> calcularCaminhosMaisCurtos(Grafo grafo, NoGrafoRepresentacao origem) {
-        Map<NoGrafoRepresentacao, Double> distancias = new HashMap<>();
-        Map<NoGrafoRepresentacao, NoGrafoRepresentacao> predecessores = new HashMap<>();
-        PriorityQueue<EstadoNo> filaPrioridade = new PriorityQueue<>();
+    public ResultadoDijkstra calcularMenorCaminho(
+            Map<Long, List<Aresta>> grafo,
+            Long origemId,
+            Long destinoId) {
 
-        // Inicializa todas as distâncias como infinito, exceto a origem
-        for (NoGrafoRepresentacao no : grafo.getNos()) {
-            distancias.put(no, Double.POSITIVE_INFINITY);
+        if (origemId == null || destinoId == null) {
+            throw new IllegalArgumentException("Origem e destino não podem ser nulos");
         }
-        distancias.put(origem, 0.0);
+        if (origemId.equals(destinoId)) {
+            return new ResultadoDijkstra(List.of(origemId), 0.0, 0);
+        }
+        if (!grafo.containsKey(origemId)) {
+            return ResultadoDijkstra.vazio();
+        }
 
-        filaPrioridade.add(new EstadoNo(origem, 0.0));
+        Map<Long, Double> distancias = new HashMap<>();
+        Map<Long, Integer> tempos = new HashMap<>();
+        Map<Long, Long> predecessores = new HashMap<>();
+        Set<Long> visitados = new HashSet<>();
 
-        while (!filaPrioridade.isEmpty()) {
-            EstadoNo estadoAtual = filaPrioridade.poll();
-            NoGrafoRepresentacao noAtual = estadoAtual.no;
-            Double distanciaAtual = estadoAtual.distancia;
+        distancias.put(origemId, 0.0);
+        tempos.put(origemId, 0);
 
-            // Se já encontramos um caminho mais curto para este nó, ignoramos
-            if (distanciaAtual > distancias.get(noAtual)) {
+        // fila de prioridade ordenada pela menor distância acumulada
+        PriorityQueue<NoFila> fila = new PriorityQueue<>(
+                Comparator.comparingDouble(NoFila::distancia));
+        fila.offer(new NoFila(origemId, 0.0));
+
+        while (!fila.isEmpty()) {
+            NoFila atual = fila.poll();
+            Long atualId = atual.id();
+
+            if (visitados.contains(atualId)) {
                 continue;
             }
+            visitados.add(atualId);
 
-            for (Aresta aresta : grafo.getAdjacencias(noAtual)) {
-                NoGrafoRepresentacao vizinho = aresta.getDestino();
-                Double pesoAresta = aresta.getPeso();
-                Double novaDistancia = distanciaAtual + pesoAresta;
+            if (atualId.equals(destinoId)) {
+                break;
+            }
 
-                if (novaDistancia < distancias.get(vizinho)) {
-                    distancias.put(vizinho, novaDistancia);
-                    predecessores.put(vizinho, noAtual);
-                    filaPrioridade.add(new EstadoNo(vizinho, novaDistancia));
+            List<Aresta> vizinhos = grafo.getOrDefault(atualId, List.of());
+            for (Aresta aresta : vizinhos) {
+                if (visitados.contains(aresta.destinoId())) {
+                    continue;
+                }
+                double novaDistancia = distancias.get(atualId) + aresta.pesoMetros();
+                int novoTempo = tempos.get(atualId) + aresta.tempoSegundos();
+
+                Double distanciaAtual = distancias.get(aresta.destinoId());
+                if (distanciaAtual == null || novaDistancia < distanciaAtual) {
+                    distancias.put(aresta.destinoId(), novaDistancia);
+                    tempos.put(aresta.destinoId(), novoTempo);
+                    predecessores.put(aresta.destinoId(), atualId);
+                    fila.offer(new NoFila(aresta.destinoId(), novaDistancia));
                 }
             }
         }
-        return new AbstractMap.SimpleEntry<>(distancias, predecessores);
+
+        if (!distancias.containsKey(destinoId)) {
+            return ResultadoDijkstra.vazio();
+        }
+
+        List<Long> caminho = reconstruirCaminho(predecessores, origemId, destinoId);
+        return new ResultadoDijkstra(
+                caminho,
+                distancias.get(destinoId),
+                tempos.get(destinoId)
+        );
     }
 
-    /**
-     * Reconstrói o caminho mais curto de um nó de origem para um nó de destino.
-     *
-     * @param predecessores O mapa de predecessores retornado por calcularCaminhosMaisCurtos.
-     * @param destino O nó de destino.
-     * @return Uma lista de nós representando o caminho, ou uma lista vazia se não houver caminho.
-     */
-    public List<NoGrafoRepresentacao> reconstruirCaminho(Map<NoGrafoRepresentacao, NoGrafoRepresentacao> predecessores, NoGrafoRepresentacao origem, NoGrafoRepresentacao destino) {
-        List<NoGrafoRepresentacao> caminho = new LinkedList<>();
-        NoGrafoRepresentacao passo = destino;
-
-        // Verifica se o destino é alcançável a partir da origem
-        if (!predecessores.containsKey(destino) && !origem.equals(destino)) {
-            return Collections.emptyList(); // Destino não alcançável
-        }
-
-        while (passo != null && !passo.equals(origem)) {
-            caminho.add(0, passo); // Adiciona no início para manter a ordem correta
-            passo = predecessores.get(passo);
-        }
-        if (passo != null && passo.equals(origem)) { // Adiciona o nó de origem
-            caminho.add(0, passo);
+    private List<Long> reconstruirCaminho(Map<Long, Long> predecessores,
+                                          Long origemId, Long destinoId) {
+        LinkedList<Long> caminho = new LinkedList<>();
+        Long atual = destinoId;
+        while (atual != null) {
+            caminho.addFirst(atual);
+            if (atual.equals(origemId)) {
+                break;
+            }
+            atual = predecessores.get(atual);
         }
         return caminho;
     }
+
+    private record NoFila(Long id, double distancia) {}
 }
